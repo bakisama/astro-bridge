@@ -215,7 +215,7 @@ def hfr(gray, n=8, r=12):
     st = find_stars(gray, n=n, box=2 * r + 1)
     g = gray - np.median(gray)
     gs = _box(g[..., None], 1)[..., 0]                    # 3x3 mean: noise drops 3x, a real star barely does
-    sig = np.median(np.abs(gs - np.median(gs))) * 1.4826 + 1e-6
+    sig = max(np.median(np.abs(gs - np.median(gs))) * 1.4826, gs.std(), 0.5)   # floor: flat 8-bit frames have MAD 0
     vals = []
     for x, y, _ in st:
         xi, yi = int(round(x)), int(round(y))
@@ -365,7 +365,8 @@ def streaks(gray_now, gray_hist, min_len=25):
 
 if __name__ == "__main__":
     _n = np.random.default_rng(1).normal(5, 3, (300, 400)).astype(np.float32)
-    assert hfr(_n) is None, "hfr must ignore pure noise"     # self-check on synthetic data
+    assert hfr(_n) is None, "hfr must ignore pure noise"
+    assert hfr(np.random.default_rng(2).integers(0, 4, (300, 400)).astype(np.float32)) is None, "flat dark frame"     # self-check on synthetic data
     rng = np.random.default_rng(1)
     base = rng.normal(0.1, 0.002, (864, 1296)).astype(np.float32)
     for x, y in rng.integers(30, 800, (40, 2)):

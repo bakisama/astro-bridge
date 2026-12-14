@@ -159,7 +159,9 @@ AF = {"coarse": "Near 2", "coarse_n": 18, "fine": "Near 1", "fine_n": 15}   # st
 def gp_focus_sweep(moves, tag):
     """One gphoto2 call (camera stays open, no mirror cycling): live view at 10x, then for each move
     (drive, capture?) drive the focus motor and optionally grab a live-view preview. Returns JPEG bytes list."""
-    args = ["--set-config", "viewfinder=1", "--set-config", "eoszoom=10", "--set-config", "eoszoomposition=2592,1728"]
+    # ponytail: 1x full frame; works on Moon/bright planets anywhere in view. 10x needs a wait after viewfinder=1
+    # and eoszoomposition's coordinate system is unmapped on the 550D: needed for focusing on ordinary stars.
+    args = ["--set-config", "viewfinder=1", "--set-config", "eoszoom=1"]
     for drive, cap in moves:
         args += ["--set-config", f"manualfocusdrive={drive}", "--wait-event=400ms"]
         if cap:

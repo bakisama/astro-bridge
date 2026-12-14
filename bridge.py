@@ -139,29 +139,26 @@ def focus_meter():
 
 # ---------------- star autofocus ----------------
 AF_HOME = ["Far 3"] * 10       # run into the infinity end stop: a repeatable start point
-AF = {"coarse": "Near 2", "coarse_n": 18, "fine": "Near 1", "fine_n": 30}   # step sizes/counts: tune per lens
+AF = {"coarse": "Near 2", "coarse_n": 18, "fine": "Near 1", "fine_n": 15}   # step sizes/counts: tune per lens
 
 
 def gp_focus_sweep(moves, tag):
     """One gphoto2 call (camera stays open, no mirror cycling): live view at 10x, then for each move
     (drive, capture?) drive the focus motor and optionally grab a live-view preview. Returns JPEG bytes list."""
     args = ["--set-config", "viewfinder=1", "--set-config", "eoszoom=10", "--set-config", "eoszoomposition=2592,1728"]
-    names = []
-    for i, (drive, cap) in enumerate(moves):
+    for drive, cap in moves:
         args += ["--set-config", f"manualfocusdrive={drive}", "--wait-event=400ms"]
         if cap:
-            n = f"af_{tag}_{i:03d}.jpg"; names.append(n)
-            args += ["--filename", n, "--force-overwrite", "--capture-preview"]
-    for n in names:
-        p = os.path.join(RAW, n)
-        if os.path.exists(p): os.remove(p)
-    gp(args, timeout=30 + 2 * len(moves), quiet=True)
-    out = []
-    for n in names:
-        p = os.path.join(RAW, n)
-        out.append(open(p, "rb").read() if os.path.exists(p) else None)
-        if os.path.exists(p): os.remove(p)
-    return out
+            args += ["--capture-preview"]
+    pat = os.path.join(RAW, f"thumb_af_{tag}_*.jpg")
+    for p in glob.glob(pat): os.remove(p)
+    # gphoto2 applies one --filename to every capture; %n numbers them, files arrive as thumb_<name>
+    gp(["--filename", f"af_{tag}_%03n.jpg", "--force-overwrite"] + args, timeout=30 + 2 * len(moves), quiet=True)
+    files = sorted(glob.glob(pat))
+    out = [open(p, "rb").read() for p in files]
+    for p in files: os.remove(p)
+    n = sum(1 for _, c in moves if c)
+    return out + [None] * (n - len(out))                   # missing frames score as "no star"
 
 
 def score(jpg):

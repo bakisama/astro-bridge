@@ -214,9 +214,13 @@ def hfr(gray, n=8, r=12):
     """Median half-flux radius (px) of the brightest stars: smaller = sharper focus."""
     st = find_stars(gray, n=n, box=2 * r + 1)
     g = gray - np.median(gray)
+    gs = _box(g[..., None], 1)[..., 0]                    # 3x3 mean: noise drops 3x, a real star barely does
+    sig = np.median(np.abs(gs - np.median(gs))) * 1.4826 + 1e-6
     vals = []
     for x, y, _ in st:
         xi, yi = int(round(x)), int(round(y))
+        if gs[yi, xi] < 8 * sig:                          # noise blip, not a star
+            continue
         p = np.clip(g[max(0, yi - r):yi + r + 1, max(0, xi - r):xi + r + 1], 0, None)
         if p.size < (2 * r + 1) ** 2:
             continue
@@ -358,7 +362,9 @@ def streaks(gray_now, gray_hist, min_len=25):
     return found
 
 
-if __name__ == "__main__":     # self-check on synthetic data
+if __name__ == "__main__":
+    _n = np.random.default_rng(1).normal(5, 3, (300, 400)).astype(np.float32)
+    assert hfr(_n) is None, "hfr must ignore pure noise"     # self-check on synthetic data
     rng = np.random.default_rng(1)
     base = rng.normal(0.1, 0.002, (864, 1296)).astype(np.float32)
     for x, y in rng.integers(30, 800, (40, 2)):

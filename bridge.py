@@ -41,6 +41,20 @@ S = {                           # everything the page shows (served as /api/stat
 }
 stack = astro.LiveStack()
 gray_hist = []                  # recent bin-4 frames for meteor detection
+hist_key = [None]               # (iso, exposure) of gray_hist: a change makes old frames incomparable
+recent_hits = []                # streak boxes from the last 3 frames: a repeat in place is a light, not a meteor
+
+
+def _overlap(a, b, pad=10):
+    return (a["x"] - pad < b["x"] + b["w"] and b["x"] - pad < a["x"] + a["w"] and
+            a["y"] - pad < b["y"] + b["h"] and b["y"] - pad < a["y"] + a["h"])
+
+
+def new_streaks(hits):
+    """Drop streaks that overlap one seen in the previous 3 frames (lit foreground, blinking lights)."""
+    keep = [h for h in hits if not any(_overlap(h, o) for f in recent_hits for o in f)]
+    recent_hits.append(hits); del recent_hits[:-3]
+    return keep
 
 
 def log(msg):
@@ -343,7 +357,9 @@ def process(path, iso, exp):
     astro.save_jpg(astro.stretch(l2), out)
     S["latest"] = os.path.basename(out)
     g4 = l4.mean(-1)              # unscaled: scaling short frames up amplifies their noise and hides faint meteors
-    hits = astro.streaks(g4, gray_hist[-5:])
+    if hist_key[0] != (iso, exp):
+        gray_hist.clear(); recent_hits.clear(); hist_key[0] = (iso, exp)
+    hits = new_streaks(astro.streaks(g4, gray_hist[-5:]))
     gray_hist.append(g4); del gray_hist[:-6]
     if hits:
         shutil.copy(out, os.path.join(MET, os.path.basename(out)))
@@ -488,7 +504,7 @@ class H(http.server.BaseHTTPRequestHandler):
             lv["until"] = time.time() + LV_SECS
             return self.send(200, "ok", "text/plain")
         if path == "/stack/reset":
-            stack.reset(); gray_hist.clear()
+            stack.reset(); gray_hist.clear(); recent_hits.clear()
             S.update(stack=None, stack_n=0, stack_rejected=0, labels=None, solve=None)
             log("stack reset"); return self.send(200, "ok", "text/plain")
         if path == "/meteor/ack":

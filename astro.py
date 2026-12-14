@@ -307,7 +307,8 @@ class LiveStack:
         wt = float(exposure)                       # longer exposure = more photons = more weight
         ok_px = (lin2.max(-1) < 0.95).astype(np.float32)
         img = lin2 * scale
-        st = find_stars(img.mean(-1), n=40)
+        g = img.mean(-1)
+        st = find_stars(g - background(img).mean(-1), n=40)   # remove sky glow/gradients first
         if self.sum is None:
             self.ref = st
             self.sum = img * (wt * ok_px)[..., None]; self.wsum = wt * ok_px + 1e-6; self.n = 1

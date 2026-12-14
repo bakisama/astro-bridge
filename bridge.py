@@ -290,7 +290,7 @@ def run_sequence(plan, kind, gap):
     S["seq"] = {"kind": kind, "done": 0, "total": total, "started": time.time(), "eta_s": est, "state": "running", "note": ""}
     log(f"sequence start: {kind}, {total} shots, ~{est / 60:.0f} min")
     lv["until"] = 0                                      # live view off: saves battery, frees camera
-    n = 0
+    n = fails = 0
     try:
         for step in plan:
             iso, exp = step["iso"], step["exp"]
@@ -307,6 +307,10 @@ def run_sequence(plan, kind, gap):
                 n += 1
                 S["seq"]["done"] = n
                 S["seq"]["eta_s"] = (time.time() - S["seq"]["started"]) / n * (total - n)
+                fails = 0 if path else fails + 1
+                if fails >= 3:                           # camera asleep/unplugged: don't burn through the plan
+                    S["seq"]["state"] = "error"; S["seq"]["note"] = "camera lost: 3 failed shots in a row (asleep or unplugged?)"
+                    log("3 failed shots in a row: sequence stopped. Wake/reconnect the camera and restart."); return
                 if not path:
                     log("  shot failed (see above); continuing")
                 elif kind == "light":

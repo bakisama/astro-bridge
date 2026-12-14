@@ -102,7 +102,25 @@ def _box(a, r=1):
     return out / n
 
 
-def stretch(lin, sky_target=0.07):
+def remove_hot(a, k=5.0):
+    """Cosmetic hot-pixel removal: replace isolated single-pixel spikes with their 3x3 median.
+    Stars span several pixels so their neighbours are bright too and they are left alone."""
+    out = a.copy()
+    h, w = a.shape[:2]
+    for c in range(a.shape[2]):
+        ch = a[..., c]
+        p = np.pad(ch, 1, mode="edge")
+        nb = np.stack([p[dy:dy + h, dx:dx + w] for dy in range(3) for dx in range(3) if (dy, dx) != (1, 1)])
+        med = np.median(nb, axis=0)
+        nmax = nb.max(0)
+        d = ch - med
+        sig = np.median(np.abs(d)) * 1.4826 + 1e-7
+        hot = (d > k * sig) & (nmax - med < 0.35 * d)          # spike with no bright neighbours
+        out[..., c] = np.where(hot, med, ch)
+    return out
+
+
+def stretch(lin, sky_target=0.05):
     """Gradient removal + star-calibrated colour + asinh stretch -> display RGB in [0,1].
     Sky lands at `sky_target` (neutral navy); only stars carry colour, so sky chroma noise is hidden."""
     a = lin - background(lin)
@@ -117,17 +135,20 @@ def stretch(lin, sky_target=0.07):
             gain = np.median(samp / samp.mean(1, keepdims=True), axis=0)
             a = a / np.clip(gain, 0.2, 5).astype(np.float32)
             lum = a.mean(-1)
-    lum = 0.4 * lum + 0.6 * _box(lum[..., None], 1)[..., 0]                # light luminance denoise
     noise = np.median(np.abs(lum - np.median(lum))) * 1.4826 + 1e-7
-    top = np.percentile(lum, 99.98) + 2.0 * noise
-    x = np.clip((lum + 2.0 * noise) / top, 0, None)
-    xs = 2.0 * noise / top                                                # where the sky sits
+    smooth = _box(_box(np.minimum(lum, 2.5 * noise)[..., None], 2), 2)[..., 0]   # blur sky only: stars clipped out first
+    star = np.clip((_box(lum[..., None], 1)[..., 0] - 2.5 * noise) / (3 * noise), 0, 1)
+    lum = lum * star + smooth * (1 - star)                                # stars untouched, sky smoothed
+    noise = np.median(np.abs(lum - np.median(lum))) * 1.4826 + 1e-7
+    top = np.percentile(lum, 99.98) + 1.5 * noise
+    x = np.clip((lum + 1.5 * noise) / top, 0, None)
+    xs = 1.5 * noise / top                                                # where the sky sits
     lo, hi = 1.0, 1e5                                                     # k so that sky -> sky_target
     for _ in range(40):
         k = (lo * hi) ** 0.5
         lo, hi = (k, hi) if np.arcsinh(k * xs) / np.arcsinh(k) < sky_target else (lo, k)
     y = np.clip(np.arcsinh(k * x) / np.arcsinh(k), 0, 1)
-    col = _box(np.clip(a, 1e-7, None), 2)
+    col = _box(np.clip(a, 1e-7, None), 2)                                 # r=2 hides lens colour fringing
     col = col / np.clip(col.mean(-1, keepdims=True), 1e-7, None)
     col = np.clip(1 + (col - 1) * 1.3, 0, 3)
     col[lin.max(-1) > 0.95] = 1.0                                          # clipped cores: white, not magenta

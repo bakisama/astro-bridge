@@ -263,7 +263,7 @@ def process(path, iso, exp):
     dk = master_dark(iso, exp)
     if dk is not None:
         lin = np.clip(lin - dk, 0, None)
-    l2 = astro.bin2d(lin, 2); del lin
+    l2 = astro.remove_hot(astro.bin2d(lin, 2)); del lin
     l4 = astro.bin2d(l2, 2)
     rep = astro.exposure_report(l4, iso, exp)
     if exp > L["max_untrailed_s"] * 1.15:

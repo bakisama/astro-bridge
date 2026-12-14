@@ -240,11 +240,14 @@ def hfr(gray, n=8, r=12):
 
 
 # ---------- alignment / stacking ----------
-def match_transform(ref, cur, tol=4.0):
-    """Similarity transform cur->ref from two star lists (x,y,flux). Returns 2x3 matrix or None."""
+def match_transform(ref, cur, tol=4.0, init=None):
+    """Similarity transform cur->ref from two star lists (x,y,flux). Returns 2x3 matrix or None.
+    init: known approximate transform; skips the translation vote and only refines."""
     if len(ref) < 6 or len(cur) < 6:
         return None
     R, C = ref[:25, :2], cur[:25, :2]
+    if init is not None:                       # good guess: use every star, not just the brightest 25
+        return _refine(ref[:, :2], cur[:, :2], np.asarray(init, float), tol)
     best = (0, None)
     # vote translations over bright-star pairs, then refine with nearest neighbours
     for i in range(min(10, len(C))):
@@ -256,7 +259,10 @@ def match_transform(ref, cur, tol=4.0):
                 best = (k, t)
     if best[0] < 5:
         return None
-    M = np.array([[1, 0, best[1][0]], [0, 1, best[1][1]]], float)
+    return _refine(R, C, np.array([[1, 0, best[1][0]], [0, 1, best[1][1]]], float), tol)
+
+
+def _refine(R, C, M, tol):
     for _ in range(3):
         P = C @ M[:, :2].T + M[:, 2]
         d = np.linalg.norm(P[:, None] - R[None], axis=2)
@@ -273,14 +279,27 @@ def match_transform(ref, cur, tol=4.0):
     return M
 
 
-def warp(img, M):
-    """Apply cur->ref similarity M to img (bilinear). Output in ref frame."""
+def _quad(x, y, h, w):
+    u, v = x / w - 0.5, y / h - 0.5
+    return np.stack([np.ones_like(u), u, v, u * u, u * v, v * v], -1)
+
+
+def poly_fit(ref_xy, cur_xy, h, w):
+    """2nd-order map ref->cur from matched star pairs. Wide-angle frames over tens of minutes:
+    sky motion is not a pure rotation+shift (projection), corners need a gentle curve."""
+    return np.linalg.lstsq(_quad(ref_xy[:, 0], ref_xy[:, 1], h, w), cur_xy, rcond=None)[0]   # 6x2
+
+
+def warp(img, M, poly=None):
+    """Apply cur->ref similarity M (or ref->cur quadratic poly) to img (bilinear). Output in ref frame."""
     h, w = img.shape[:2]
-    A = np.vstack([M, [0, 0, 1]])
-    Ai = np.linalg.inv(A)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    sx = Ai[0, 0] * xx + Ai[0, 1] * yy + Ai[0, 2]
-    sy = Ai[1, 0] * xx + Ai[1, 1] * yy + Ai[1, 2]
+    if poly is not None:
+        sx, sy = np.moveaxis(_quad(xx, yy, h, w) @ poly.astype(np.float32), -1, 0)
+    else:
+        Ai = np.linalg.inv(np.vstack([M, [0, 0, 1]]))
+        sx = Ai[0, 0] * xx + Ai[0, 1] * yy + Ai[0, 2]
+        sy = Ai[1, 0] * xx + Ai[1, 1] * yy + Ai[1, 2]
     x0 = np.floor(sx).astype(int); y0 = np.floor(sy).astype(int)
     fx = (sx - x0)[..., None]; fy = (sy - y0)[..., None]
     valid = (x0 >= 0) & (y0 >= 0) & (x0 < w - 1) & (y0 < h - 1)
@@ -310,19 +329,26 @@ class LiveStack:
         ok_px = (lin2.max(-1) < 0.95).astype(np.float32)
         img = lin2 * scale
         g = img.mean(-1)
-        st = find_stars(g - background(img).mean(-1), n=40)   # remove sky glow/gradients first
+        st = find_stars(g - background(img).mean(-1), n=80)   # remove sky glow/gradients first; 80: corners need stars too
         if self.sum is None:
-            self.ref = st
+            self.ref = self.ref0 = st; self.Mref = np.array([[1, 0, 0], [0, 1, 0]], float)
             self.sum = img * (wt * ok_px)[..., None]; self.wsum = wt * ok_px + 1e-6; self.n = 1
             return True
-        M = match_transform(self.ref, st)
+        # match to the last aligned frame (small step), then chain: the sky also rotates about the pole,
+        # so after ~10 min a direct match to frame 1 is no longer close to a pure shift and fails
+        Ms = match_transform(self.ref, st)
+        M = None if Ms is None else match_transform(self.ref0, st, init=self.Mref @ np.vstack([Ms, [0, 0, 1]]))
         if M is None:
             self.rejected += 1; self.miss += 1
             if self.miss >= 3:                     # camera was re-aimed: start a fresh stack here
                 self.reset(); return self.add(lin2, exposure, iso) and "restart"
             return False
-        self.miss = 0
-        w, valid = warp(np.concatenate([img, ok_px[..., None]], -1), M)
+        self.miss = 0; self.ref = st; self.Mref = M
+        h, wd = g.shape
+        P = st[:, :2] @ M[:, :2].T + M[:, 2]                  # this frame's stars in ref coords
+        d = np.linalg.norm(P[:, None] - self.ref0[None, :, :2], axis=2); nn = d.argmin(1); ok = d[np.arange(len(P)), nn] < 3
+        poly = poly_fit(self.ref0[nn[ok], :2], st[ok, :2], h, wd) if ok.sum() >= 15 else None   # ponytail: else plain similarity
+        w, valid = warp(np.concatenate([img, ok_px[..., None]], -1), M, poly)
         m = valid * w[..., 3] * wt
         self.sum += w[..., :3] * m[..., None]; self.wsum += m; self.n += 1
         return True
@@ -400,4 +426,17 @@ if __name__ == "__main__":
     moved = np.zeros_like(base); moved[:-10, 10:] = base[10:, :-10]  # shift by (+10,-10)
     M = match_transform(find_stars(base), find_stars(moved))
     assert M is not None and abs(M[0, 2] + 10) < 1 and abs(M[1, 2] - 10) < 1, M
+    # stack must keep aligning while the field slowly rotates (fixed tripod): 20 frames, 0.4 deg each about a far pole
+    _pts = np.random.default_rng(3).uniform([20, 20], [880, 580], (60, 2)); _fl = np.random.default_rng(4).uniform(0.1, 0.6, 60); _ls = LiveStack(); _yy, _xx = np.mgrid[0:600, 0:900]
+    for _i in range(20):
+        _a = np.radians(0.4 * _i); _c = np.array([450, -1500.0])
+        _p = (_pts - _c) @ np.array([[np.cos(_a), np.sin(_a)], [-np.sin(_a), np.cos(_a)]]) + _c
+        _im = np.full((600, 900), 0.1, np.float32)
+        for (_x, _y), _f in zip(_p, _fl):
+            if 3 < _x < 896 and 3 < _y < 596:
+                _im[int(_y) - 1:int(_y) + 2, int(_x) - 1:int(_x) + 2] += _f
+        _ls.add(np.repeat(_im[..., None], 3, -1))
+    assert _ls.n == 20 and _ls.rejected == 0, (_ls.n, _ls.rejected)
+    _q = np.random.default_rng(5).uniform(0, [900, 600], (40, 2)); _c = np.c_[_q[:, 0] + 3 + 0.00002 * _q[:, 0] ** 2, _q[:, 1] - 2 + 0.00003 * _q[:, 0] * _q[:, 1]]
+    _pc = poly_fit(_q, _c, 600, 900); assert np.abs(_quad(_q[:, 0], _q[:, 1], 600, 900) @ _pc - _c).max() < 1e-6, "quadratic map"
     print("astro self-check ok")

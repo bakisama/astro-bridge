@@ -200,8 +200,9 @@ def find_stars(gray, n=60, box=9):
         if y < r or x < r or y >= h - r or x >= w - r:
             continue
         p = np.clip(g[y - r:y + r + 1, x - r:x + r + 1], 0, None)
-        if (p > 0.98 * g.max()).sum() > 30 and gray.max() >= 254:  # big saturated blob: skip lamp etc.
-            pass
+        edge = np.r_[p[0], p[-1], p[1:-1, 0], p[1:-1, -1]]
+        if edge.mean() > 0.25 * g[y, x]:          # not point-like (lit wall, building edge, lamp glow): skip
+            continue
         s = p.sum() + 1e-9
         yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
         out.append((x + (p * xx).sum() / s, y + (p * yy).sum() / s, s))
@@ -366,6 +367,8 @@ def streaks(gray_now, gray_hist, min_len=25):
 if __name__ == "__main__":
     _n = np.random.default_rng(1).normal(5, 3, (300, 400)).astype(np.float32)
     assert hfr(_n) is None, "hfr must ignore pure noise"
+    _w = np.zeros((200, 200), np.float32); _w[100:, 120:] = 100; _w[50, 50] = 80   # lit wall + one star
+    assert len(find_stars(_w)) == 1 and abs(find_stars(_w)[0, 0] - 50) < 1, "walls are not stars"
     assert hfr(np.random.default_rng(2).integers(0, 4, (300, 400)).astype(np.float32)) is None, "flat dark frame"     # self-check on synthetic data
     rng = np.random.default_rng(1)
     base = rng.normal(0.1, 0.002, (864, 1296)).astype(np.float32)

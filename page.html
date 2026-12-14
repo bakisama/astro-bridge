@@ -57,7 +57,11 @@ pre{background:#070a12;padding:8px;height:200px;overflow:auto;white-space:pre-wr
   <div class="row"><span class="dim">Focus (half-flux radius, lower = sharper)</span></div>
   <div class="row"><span class="big" id="hfr">-</span><span class="dim" id="hfrbest"></span></div>
   <canvas id="fc" width="600" height="90"></canvas>
-  <div class="dim" style="margin-top:6px">Aim at a bright star, 10x, turn the focus ring slowly. Stop at the lowest number. Tape the ring.</div>
+  <div class="row" style="margin-top:6px"><button onclick="post('/autofocus')" style="border-color:var(--acc)">Autofocus on star</button>
+    <span class="dim">Nudge</span><button onclick="post('/nudge?n1')">Near ·</button><button onclick="post('/nudge?n2')">Near ··</button><button onclick="post('/nudge?f1')">Far ·</button><button onclick="post('/nudge?f2')">Far ··</button></div>
+  <div id="afst" class="dim"></div>
+  <canvas id="afc" width="600" height="90" style="margin-top:4px"></canvas>
+  <div class="dim" style="margin-top:6px">Lens switch on <b>AF</b> (the camera drives the ring), stabiliser OFF. Aim at a bright star or planet. Manual: 10x, turn the ring to the lowest number, tape it.</div>
 </section>
 
 <section>
@@ -156,6 +160,8 @@ function draw(){
   $('lvst').textContent=st.live?`(on, ${st.live_left}s left)`:'(off)';$('lvon').className=st.live?'on':'';
   document.querySelectorAll('[data-z]').forEach(b=>b.className=(+b.dataset.z===st.zoom)?'on':'');
   const f=st.focus||[];if(f.length){const h=f.map(p=>p.hfr);$('hfr').textContent=h[h.length-1].toFixed(2)+' px';$('hfrbest').textContent=`best ${Math.min(...h).toFixed(2)} · ${f[f.length-1].stars} stars`;spark($('fc'),h,'#7fb2ff')}else{$('hfr').textContent='-';$('hfrbest').textContent=st.live?'no stars in view: aim at a bright star':''}
+  const af=st.af;if(af){$('afst').textContent=`Autofocus ${af.state}`+(af.best?`: best HFR ${af.best}`+(af.check?`, now ${af.check}`:''):'')+(af.note?' · '+af.note:'');
+    const pts=(af.curve||[]).filter(p=>p.hfr!==null).map(p=>p.hfr);spark($('afc'),pts,'#ffb454')}
   const s=st.seq;if(s){$('pbar').style.width=(100*s.done/s.total)+'%';
     $('seqst').textContent=`${s.kind} ${s.state}: ${s.done}/${s.total}`+(s.state==='running'?`, ~${Math.round(s.eta_s/60)} min left`:'')+(s.note?' · '+s.note:'')}
   $('darks').textContent=Object.keys(st.darks||{}).length?'Master darks: '+Object.keys(st.darks).join(', '):'No darks yet.';

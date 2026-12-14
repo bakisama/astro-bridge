@@ -37,7 +37,7 @@ work = queue.Queue()            # downloaded RAWs waiting for processing
 S = {                           # everything the page shows (served as /api/state)
     "battery": None, "lens": None, "seq": None, "focus": [], "advice": None, "hist": None,
     "latest": None, "stack": None, "stack_n": 0, "stack_rejected": 0, "labels": None, "solve": None,
-    "meteors": [], "meteor_alert": 0, "darks": {}, "processing": 0,
+    "meteors": [], "meteor_alert": 0, "darks": {}, "processing": 0, "af": None,
 }
 stack = astro.LiveStack()
 gray_hist = []                  # recent bin-4 frames for meteor detection
@@ -135,6 +135,77 @@ def focus_meter():
         if r:
             S["focus"] = (S["focus"] + [{"t": round(seen, 1), "hfr": round(r["hfr"], 2), "stars": r["stars"],
                                          "peak": r["peak"], "zoom": lv["zoom"]}])[-240:]
+
+
+# ---------------- star autofocus ----------------
+AF_HOME = ["Far 3"] * 10       # run into the infinity end stop: a repeatable start point
+AF = {"coarse": "Near 2", "coarse_n": 18, "fine": "Near 1", "fine_n": 30}   # step sizes/counts: tune per lens
+
+
+def gp_focus_sweep(moves, tag):
+    """One gphoto2 call (camera stays open, no mirror cycling): live view at 10x, then for each move
+    (drive, capture?) drive the focus motor and optionally grab a live-view preview. Returns JPEG bytes list."""
+    args = ["--set-config", "viewfinder=1", "--set-config", "eoszoom=10", "--set-config", "eoszoomposition=2592,1728"]
+    names = []
+    for i, (drive, cap) in enumerate(moves):
+        args += ["--set-config", f"manualfocusdrive={drive}", "--wait-event=400ms"]
+        if cap:
+            n = f"af_{tag}_{i:03d}.jpg"; names.append(n)
+            args += ["--filename", n, "--force-overwrite", "--capture-preview"]
+    for n in names:
+        p = os.path.join(RAW, n)
+        if os.path.exists(p): os.remove(p)
+    gp(args, timeout=30 + 2 * len(moves), quiet=True)
+    out = []
+    for n in names:
+        p = os.path.join(RAW, n)
+        out.append(open(p, "rb").read() if os.path.exists(p) else None)
+        if os.path.exists(p): os.remove(p)
+    return out
+
+
+def score(jpg):
+    """HFR of the brightest stars in a preview; inf when no star is found."""
+    if not jpg:
+        return float("inf")
+    frame["jpg"], frame["t"] = jpg, time.time()          # show every step on the page
+    r = astro.hfr(astro.load_gray_jpg(jpg))
+    return r["hfr"] if r else float("inf")
+
+
+def autofocus(sweep=gp_focus_sweep):
+    """Coarse sweep inward from the infinity stop, then a fine sweep around the best coarse step,
+    then drive to the best fine position. Always approaches from the same side (backlash)."""
+    S["af"] = {"state": "running", "curve": [], "best": None, "note": ""}
+    lv["until"] = 0
+    log("autofocus: coarse sweep from infinity stop")
+    c_moves = [(d, False) for d in AF_HOME] + [(AF["coarse"], True) for _ in range(AF["coarse_n"])]
+    coarse = [score(j) for j in sweep(c_moves, "c")]
+    S["af"]["curve"] = [{"pass": "coarse", "step": i + 1, "hfr": None if h == float("inf") else round(h, 2)} for i, h in enumerate(coarse)]
+    if not coarse or min(coarse) == float("inf"):
+        S["af"].update(state="failed", note="No star found. Aim at a bright star or planet, then retry.")
+        log("autofocus: no star in view; aim at a bright star and retry"); return
+    ib = int(np.argmin(coarse))                            # best coarse index (0 = 1 coarse step in)
+    if ib == len(coarse) - 1:
+        S["af"]["note"] = "Best was at the end of the coarse sweep; raise coarse_n if stars look soft."
+    back = ib                                              # coarse index ib = ib+1 moves; start one coarse step short of it
+    log(f"autofocus: coarse best at step {ib + 1} (HFR {coarse[ib]:.2f}); fine sweep")
+    f_moves = [(d, False) for d in AF_HOME] + [(AF["coarse"], False)] * back + [(AF["fine"], True) for _ in range(AF["fine_n"])]
+    fine = [score(j) for j in sweep(f_moves, "f")]
+    S["af"]["curve"] += [{"pass": "fine", "step": i + 1, "hfr": None if h == float("inf") else round(h, 2)} for i, h in enumerate(fine)]
+    if not fine or min(fine) >= coarse[ib]:                # fine pass no better: settle on coarse best
+        final = [(d, False) for d in AF_HOME] + [(AF["coarse"], False)] * ib + [(AF["coarse"], True)]
+        best = coarse[ib]
+    else:
+        jf = int(np.argmin(fine))
+        final = [(d, False) for d in AF_HOME] + [(AF["coarse"], False)] * back + [(AF["fine"], False)] * jf + [(AF["fine"], True)]
+        best = fine[jf]
+    check = score(sweep(final, "x")[0])
+    S["af"].update(state="done", best=round(best, 2), check=None if check == float("inf") else round(check, 2))
+    log(f"autofocus: done. Best HFR {best:.2f}, now {check:.2f}. Leave the lens on AF and don't touch the ring.")
+    if check > best * 1.3:
+        S["af"]["note"] = "Final position is softer than the sweep's best (gear slack). Run again or nudge with Near 1/Far 1."
+        log("  " + S["af"]["note"])
 
 
 # ---------------- sequences / darks ----------------
@@ -402,6 +473,23 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, "started", "text/plain")
         if path == "/seq/stop":
             STOP.set(); return self.send(200, "stopping after current shot", "text/plain")
+        if path == "/autofocus":
+            if busy or (S.get("af") or {}).get("state") == "running":
+                return self.send(409, "busy", "text/plain")
+            def run():
+                try:
+                    autofocus()
+                except Exception as e:
+                    S["af"] = {"state": "failed", "note": str(e), "curve": []}; log(f"autofocus failed: {e}")
+            threading.Thread(target=run, daemon=True).start()
+            return self.send(200, "started", "text/plain")
+        if path == "/nudge":                                 # manual focus step: Near1..3 / Far1..3
+            d = {"n1": "Near 1", "n2": "Near 2", "f1": "Far 1", "f2": "Far 2"}.get(q)
+            if not d or busy:
+                return self.send(400, "bad/busy", "text/plain")
+            score((gp_focus_sweep([(d, True)], "n") or [None])[0])
+            lv["until"] = time.time() + LV_SECS
+            return self.send(200, "ok", "text/plain")
         if path == "/stack/reset":
             stack.reset(); gray_hist.clear()
             S.update(stack=None, stack_n=0, stack_rejected=0, labels=None, solve=None)

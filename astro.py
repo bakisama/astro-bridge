@@ -84,9 +84,10 @@ def background(a, k=32):
     med = np.median(blocks, axis=(1, 3))                     # bh x bw x C
     ys = (np.arange(h) + 0.5) / k - 0.5
     xs = (np.arange(w) + 0.5) / k - 0.5
-    y0 = np.clip(np.floor(ys).astype(int), 0, bh - 1); y1 = np.clip(y0 + 1, 0, bh - 1)
-    x0 = np.clip(np.floor(xs).astype(int), 0, bw - 1); x1 = np.clip(x0 + 1, 0, bw - 1)
-    fy = np.clip(ys - y0, 0, 1)[:, None, None]; fx = np.clip(xs - x0, 0, 1)[None, :, None]
+    # edges + leftover rows/cols past the last full block: extrapolate linearly (horizon glow keeps rising)
+    y0 = np.clip(np.floor(ys).astype(int), 0, max(bh - 2, 0)); y1 = np.minimum(y0 + 1, bh - 1)
+    x0 = np.clip(np.floor(xs).astype(int), 0, max(bw - 2, 0)); x1 = np.minimum(x0 + 1, bw - 1)
+    fy = (ys - y0)[:, None, None]; fx = (xs - x0)[None, :, None]
     top = med[y0][:, x0] * (1 - fx) + med[y0][:, x1] * fx
     bot = med[y1][:, x0] * (1 - fx) + med[y1][:, x1] * fx
     return (top * (1 - fy) + bot * fy).reshape(a.shape)
@@ -327,7 +328,19 @@ class LiveStack:
         return True
 
     def image(self):
-        return self.sum / self.wsum[..., None]
+        # sky drifts during the burst: edges get few frames (noisy, red tint) -> crop to well-covered area
+        good = self.wsum >= 0.9 * self.wsum.max()
+        y0, y1, x0, x1 = 0, good.shape[0], 0, good.shape[1]
+        while y1 - y0 > 64 and x1 - x0 > 64:          # peel the worst edge until every edge is fully covered
+            g = good[y0:y1, x0:x1]
+            e = {"t": g[0].mean(), "b": g[-1].mean(), "l": g[:, 0].mean(), "r": g[:, -1].mean()}
+            k = min(e, key=e.get)
+            if e[k] >= 0.99: break
+            if k == "t": y0 += 1
+            elif k == "b": y1 -= 1
+            elif k == "l": x0 += 1
+            else: x1 -= 1
+        return (self.sum / self.wsum[..., None])[y0:y1, x0:x1]
 
 
 # ---------- meteors ----------
@@ -367,6 +380,8 @@ def streaks(gray_now, gray_hist, min_len=25):
 if __name__ == "__main__":
     _n = np.random.default_rng(1).normal(5, 3, (300, 400)).astype(np.float32)
     assert hfr(_n) is None, "hfr must ignore pure noise"
+    _r = np.tile(np.linspace(1, 2, 170, dtype=np.float32)[:, None, None], (1, 90, 3))   # horizon ramp, odd size
+    assert np.abs(background(_r) - _r).max() < 0.02, "background must follow gradient to the edges"
     _w = np.zeros((200, 200), np.float32); _w[100:, 120:] = 100; _w[50, 50] = 80   # lit wall + one star
     assert len(find_stars(_w)) == 1 and abs(find_stars(_w)[0, 0] - 50) < 1, "walls are not stars"
     assert hfr(np.random.default_rng(2).integers(0, 4, (300, 400)).astype(np.float32)) is None, "flat dark frame"     # self-check on synthetic data

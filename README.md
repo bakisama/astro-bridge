@@ -7,7 +7,7 @@ everything as it happens, on the Mac or on a phone over home Wi-Fi.
 ## Features
 
 - **On-demand live view** with 1x/5x/10x zoom. It turns itself off after 2 minutes to save battery.
-- **Star autofocus**: from the lens's infinity stop, a coarse sweep then a fine sweep of the focus motor, scoring each live-view frame by half-flux radius. It then returns to the sharpest point, always approaching from the same side to avoid gear slack. Near/Far nudge buttons are there for manual tweaks. The lens switch must be on AF.
+- **Star autofocus**: from the lens's infinity stop, a coarse sweep then a fine sweep of the focus motor, scoring each live-view frame by half-flux radius. It then returns to the sharpest point, always approaching from the same side to avoid gear slack. Near/Far nudge buttons are there for manual tweaks. The lens switch must be on AF. Live view only shows the Moon and bright planets; "Autofocus (real shots)" scores real 5 s exposures instead, so it works on ordinary stars (about 5 minutes).
 - **Focus meter** that shows the half-flux radius of the brightest stars, with a history graph. Turn the focus ring until the number is lowest.
 - **Shot sequences**: any list of ISO × exposure × count steps.
   - Exposures over 30 s use Bulb.

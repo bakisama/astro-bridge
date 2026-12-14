@@ -57,7 +57,7 @@ pre{background:#070a12;padding:8px;height:200px;overflow:auto;white-space:pre-wr
   <div class="row"><span class="dim">Focus (half-flux radius, lower = sharper)</span></div>
   <div class="row"><span class="big" id="hfr">-</span><span class="dim" id="hfrbest"></span></div>
   <canvas id="fc" width="600" height="90"></canvas>
-  <div class="row" style="margin-top:6px"><button onclick="post('/autofocus')" style="border-color:var(--acc)">Autofocus on star</button>
+  <div class="row" style="margin-top:6px"><button onclick="post('/autofocus')" style="border-color:var(--acc)">Autofocus on star</button><button onclick="post('/autofocus?shots')" title="Real 5 s shots: works on ordinary stars, ~5 min">Autofocus (real shots)</button>
     <span class="dim">Nudge</span><button onclick="post('/nudge?n1')">Near ·</button><button onclick="post('/nudge?n2')">Near ··</button><button onclick="post('/nudge?f1')">Far ·</button><button onclick="post('/nudge?f2')">Far ··</button></div>
   <div id="afst" class="dim"></div>
   <canvas id="afc" width="600" height="90" style="margin-top:4px"></canvas>

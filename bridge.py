@@ -177,6 +177,34 @@ def gp_focus_sweep(moves, tag):
     return out + [None] * (n - len(out))                   # missing frames score as "no star"
 
 
+def gp_shot_sweep(moves, tag, iso="1600", exp="5"):   # 5 s: enough stars over city glow; ISO 1600 keeps sky unclipped
+    """Like gp_focus_sweep but grabs real short exposures (small JPEG): sees ordinary stars live view can't.
+    Drive in live view, leave it to shoot, re-enter for the next drive. Camera settings restored after."""
+    keys = ["iso", "shutterspeed", "imageformat"]
+    old = {}
+    for k in keys:
+        _, out = gp(["--get-config", k], timeout=20, quiet=True)
+        old[k] = next((l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("Current:")), None)
+    args = ["--set-config", f"iso={iso}", "--set-config", f"shutterspeed={exp}", "--set-config", "imageformat=S"]
+    for drive, cap in moves:
+        args += ["--set-config", "viewfinder=1", "--set-config", f"manualfocusdrive={drive}", "--wait-event=400ms"]
+        if cap:
+            args += ["--set-config", "viewfinder=0", "--capture-image-and-download"]
+    pat = os.path.join(RAW, f"af_{tag}_*.jpg")
+    for p in glob.glob(pat): os.remove(p)
+    try:
+        gp(["--filename", f"af_{tag}_%03n.jpg", "--force-overwrite"] + args + ["--set-config", "viewfinder=0"],
+           timeout=60 + 3 * len(moves) + 15 * sum(1 for _, c in moves if c), quiet=True)
+    finally:
+        restore = [a for k, v in old.items() if v for a in ("--set-config", f"{k}={v}")]
+        if restore: gp(restore, timeout=30, quiet=True)
+    files = sorted(glob.glob(pat))
+    out = [open(p, "rb").read() for p in files]
+    for p in files: os.remove(p)
+    n = sum(1 for _, c in moves if c)
+    return out + [None] * (n - len(out))
+
+
 def score(jpg):
     """HFR of the brightest stars in a preview; inf when no star is found."""
     if not jpg:
@@ -493,7 +521,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self.send(409, "busy", "text/plain")
             def run():
                 try:
-                    autofocus()
+                    autofocus(gp_shot_sweep if "shots" in q.split("&") else gp_focus_sweep)   # ?shots: real exposures, ordinary stars
                 except Exception as e:
                     S["af"] = {"state": "failed", "note": str(e), "curve": []}; log(f"autofocus failed: {e}")
             threading.Thread(target=run, daemon=True).start()

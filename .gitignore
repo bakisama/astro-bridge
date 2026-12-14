@@ -1,0 +1,12 @@
+# personal data / runtime state: never commit
+captures/
+meteors/
+darks/
+.tmp/
+.token
+activity.log
+.mask.pgm
+__pycache__/
+# compiled helpers (built from the .swift sources on first run)
+rawconv
+exifinfo

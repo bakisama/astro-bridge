@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Astro bridge</title>
+<style>
+:root{--bg:#05070d;--panel:#0b0f1a;--line:#1c2438;--txt:#cfd6e4;--dim:#8a93a6;--acc:#7fb2ff;--warn:#ffb454;--bad:#ff6b6b}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,system-ui,sans-serif;margin:0;padding:12px}
+body.red{filter:grayscale(1) sepia(1) saturate(9) hue-rotate(-50deg) brightness(.55)}
+header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+header h1{font-size:16px;font-weight:600;margin:0 8px 0 0}
+.chip{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:3px 10px;color:var(--dim)}
+.chip b{color:var(--txt);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px}
+h2{font-size:13px;font-weight:600;margin:0 0 8px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+img.view{width:100%;display:block;background:#000;border-radius:4px;min-height:120px;cursor:zoom-in}
+button,select,input{background:#141b2c;color:var(--txt);border:1px solid #2a3550;border-radius:5px;padding:5px 9px;font:inherit}
+button{cursor:pointer}button:hover{border-color:var(--acc)}button.on{background:#1d3a66;border-color:var(--acc)}
+button.stop{border-color:var(--bad);color:var(--bad)}
+input{width:64px}
+table{border-collapse:collapse;width:100%}td{padding:2px 4px}
+.big{font-size:28px;font-weight:600;font-variant-numeric:tabular-nums}
+.dim{color:var(--dim)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+canvas{width:100%;height:90px;display:block;background:#070a12;border-radius:4px}
+pre{background:#070a12;padding:8px;height:200px;overflow:auto;white-space:pre-wrap;margin:0;font:12px/1.4 ui-monospace,monospace;border-radius:4px}
+.bar{height:6px;background:#141b2c;border-radius:3px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--acc)}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px}.gal img{width:100%;border-radius:3px;cursor:zoom-in}
+#alert{display:none;position:fixed;top:0;left:0;right:0;background:var(--bad);color:#fff;text-align:center;padding:10px;font-weight:600;z-index:9;cursor:pointer}
+#zoomer{display:none;position:fixed;inset:0;background:#000d;z-index:8;overflow:auto;cursor:zoom-out}
+#zoomer img{display:block;max-width:none;margin:auto}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0}
+</style>
+<body>
+<div id="alert" onclick="ackMeteor()">☄ Meteor detected. Click to dismiss.</div>
+<div id="zoomer" onclick="this.style.display='none'"><img id="zimg" alt="full size"></div>
+
+<header>
+  <h1>Astro bridge</h1>
+  <span class="chip">Battery <b id="bat">?</b></span>
+  <span class="chip">Lens <b id="lens">from first shot</b></span>
+  <span class="chip">Max before trailing <b id="npf">?</b></span>
+  <span class="chip">Queue <b id="q">0</b></span>
+  <button onclick="post('/battery')">Check battery</button>
+  <button id="redbtn" onclick="toggleRed()">Red night mode</button>
+  <span class="chip" id="phone" style="display:none"></span>
+</header>
+
+<div class="grid">
+<section>
+  <h2>Live view <span id="lvst" class="dim"></span>
+    <button id="lvon" onclick="post('/live?on')">On 2 min</button><button onclick="post('/live?off')">Off</button>
+    <span class="dim">Zoom</span><button data-z="1" onclick="zoom(1)">1x</button><button data-z="5" onclick="zoom(5)">5x</button><button data-z="10" onclick="zoom(10)">10x</button>
+  </h2>
+  <img id="v" class="view" alt="" onclick="big(this.src)">
+  <div class="row"><span class="dim">Focus (half-flux radius, lower = sharper)</span></div>
+  <div class="row"><span class="big" id="hfr">-</span><span class="dim" id="hfrbest"></span></div>
+  <canvas id="fc" width="600" height="90"></canvas>
+  <div class="dim" style="margin-top:6px">Aim at a bright star, 10x, turn the focus ring slowly. Stop at the lowest number. Tape the ring.</div>
+</section>
+
+<section>
+  <h2>Sequence</h2>
+  <div class="row">
+    <select id="preset" onchange="loadPreset()">
+      <option value="">Presets…</option>
+      <option value="meteor">Meteors: 300 × 8 s ISO 1600</option>
+      <option value="bracket">Your bracket: ISO 1600 then 800 × 15/13/10/8/5 s, 5 each</option>
+      <option value="deep">Deep stack: 60 × 10 s ISO 1600</option>
+      <option value="planet">Planets (250 mm): 30 × 1/200 s ISO 400</option>
+    </select>
+    <span class="dim">Gap</span><input id="gap" value="0" title="seconds between shots"><span class="dim">s</span>
+  </div>
+  <table id="plan"></table>
+  <div class="row"><button onclick="addRow()">+ step</button>
+    <button onclick="startSeq('/seq')" style="border-color:var(--acc)">Start</button>
+    <button class="stop" onclick="post('/seq/stop')">Stop</button>
+    <span id="seqwarn" class="warn"></span></div>
+  <div class="bar"><i id="pbar" style="width:0"></i></div>
+  <div id="seqst" class="dim">Idle.</div>
+  <h2 style="margin-top:12px">Dark frames</h2>
+  <div class="dim">Lens cap on, same ISO and exposure as your lights. Removes hot pixels from everything after.</div>
+  <div class="row"><input id="dn" value="10"> darks at current step 1 settings <button onclick="startDarks()">Take darks</button></div>
+  <div id="darks" class="dim"></div>
+</section>
+
+<section>
+  <h2>Latest shot</h2>
+  <img id="latest" class="view" alt="latest" onclick="big(this.src)">
+  <canvas id="hc" width="600" height="90" style="margin-top:6px"></canvas>
+  <div id="advice" style="margin-top:6px"></div>
+</section>
+
+<section>
+  <h2>Live stack <span id="stn" class="dim"></span>
+    <button id="lblbtn" onclick="showLabels=!showLabels;draw()">Labels</button>
+    <button onclick="post('/stack/reset')">Reset</button></h2>
+  <img id="stack" class="view" alt="stack" onclick="big(this.src)">
+  <div id="solve" class="dim" style="margin-top:6px"></div>
+</section>
+
+<section>
+  <h2>Meteors &amp; streaks <span id="mcount" class="dim"></span></h2>
+  <div class="gal" id="gal"><span class="dim">None yet. New ones beep and flash red.</span></div>
+</section>
+
+<section>
+  <h2>Activity</h2>
+  <pre id="log"></pre>
+</section>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+let st={}, showLabels=false, lastLog='', lastLatest='', lastStack='', lastAlert=0;
+const PRESETS={
+  meteor:[[1600,8,300]],
+  bracket:[[1600,15,5],[1600,13,5],[1600,10,5],[1600,8,5],[1600,5,5],[800,15,5],[800,13,5],[800,10,5],[800,8,5],[800,5,5]],
+  deep:[[1600,10,60]],
+  planet:[[400,0.005,30]]
+};
+async function post(u,b){const r=await fetch(u,{method:'POST',body:b});const t=await r.text();if(!r.ok)alert(t);refresh();return t}
+function zoom(z){post('/zoom?'+z)}
+function big(src){if(!src)return;$('zimg').src=src.split('?')[0]+'?'+Date.now();$('zoomer').style.display='block'}
+function toggleRed(){document.body.classList.toggle('red');localStorage.red=document.body.classList.contains('red')?1:''}
+if(localStorage.red)document.body.classList.add('red');
+function row(iso=1600,exp=8,n=10){const tr=document.createElement('tr');
+  tr.innerHTML=`<td>ISO <input value="${iso}"></td><td><input value="${exp}"> s</td><td>× <input value="${n}"></td><td><button onclick="this.closest('tr').remove();chk()">✕</button></td>`;
+  tr.querySelectorAll('input').forEach(i=>i.oninput=chk);$('plan').appendChild(tr);chk()}
+function addRow(){row()}
+function loadPreset(){const p=PRESETS[$('preset').value];if(!p)return;$('plan').innerHTML='';p.forEach(r=>row(...r))}
+function plan(){return[...$('plan').querySelectorAll('tr')].map(tr=>{const v=[...tr.querySelectorAll('input')].map(i=>+i.value);return{iso:v[0],exp:v[1],count:v[2]}})}
+function chk(){const max=st.lens&&st.lens.max_untrailed_s;const p=plan();
+  const tot=p.reduce((a,s)=>a+s.count*(s.exp+3),0);
+  let w=`≈ ${Math.round(tot/60)} min. `;if(max&&p.some(s=>s.exp>max*1.15))w+=`Some steps exceed ~${max}s: stars will trail slightly at ${st.lens.focal}mm.`;
+  $('seqwarn').textContent=w}
+function startSeq(u){post(u,JSON.stringify({plan:plan(),gap:+$('gap').value}))}
+function startDarks(){const p=plan()[0]||{iso:1600,exp:8};if(!confirm(`Lens cap ON? Taking ${$('dn').value} darks at ISO ${p.iso}, ${p.exp}s.`))return;
+  post('/darks',JSON.stringify({plan:[{iso:p.iso,exp:p.exp,count:+$('dn').value}]}))}
+function ackMeteor(){$('alert').style.display='none';post('/meteor/ack')}
+function beep(){try{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.frequency.value=880;o.connect(g);g.connect(a.destination);g.gain.value=.15;o.start();o.stop(a.currentTime+.25)}catch(e){}}
+
+function spark(c,vals,color,lowGood){const x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);if(vals.length<2)return;
+  const mn=Math.min(...vals),mx=Math.max(...vals),r=(mx-mn)||1;x.strokeStyle=color;x.lineWidth=2;x.beginPath();
+  vals.forEach((v,i)=>{const px=i/(vals.length-1)*c.width,py=c.height-6-(v-mn)/r*(c.height-12);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke()}
+function histo(c,h){const x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);if(!h)return;
+  const cols=['rgba(255,90,90,.7)','rgba(90,255,120,.7)','rgba(110,150,255,.7)'];const m=Math.max(...h.flat())||1;
+  h.forEach((ch,k)=>{x.strokeStyle=cols[k];x.beginPath();ch.forEach((v,i)=>{const px=i/(ch.length-1)*c.width,py=c.height-2-Math.sqrt(v/m)*(c.height-4);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke()})}
+
+function draw(){
+  $('bat').textContent=st.battery||'?';$('bat').className=parseInt(st.battery)<=25?'bad':'';
+  if(st.lens){$('lens').textContent=`${st.lens.lens.replace('Canon EF-S ','')} @ ${st.lens.focal} mm f/${st.lens.fnum}`;$('npf').textContent=`~${st.lens.max_untrailed_s} s`}
+  $('q').textContent=st.processing||0;
+  if(st.phone){$('phone').style.display='';$('phone').innerHTML='Phone: <b>'+st.phone+'</b>'}
+  $('lvst').textContent=st.live?`(on, ${st.live_left}s left)`:'(off)';$('lvon').className=st.live?'on':'';
+  document.querySelectorAll('[data-z]').forEach(b=>b.className=(+b.dataset.z===st.zoom)?'on':'');
+  const f=st.focus||[];if(f.length){const h=f.map(p=>p.hfr);$('hfr').textContent=h[h.length-1].toFixed(2)+' px';$('hfrbest').textContent=`best ${Math.min(...h).toFixed(2)} · ${f[f.length-1].stars} stars`;spark($('fc'),h,'#7fb2ff')}else{$('hfr').textContent='-';$('hfrbest').textContent=st.live?'no stars in view: aim at a bright star':''}
+  const s=st.seq;if(s){$('pbar').style.width=(100*s.done/s.total)+'%';
+    $('seqst').textContent=`${s.kind} ${s.state}: ${s.done}/${s.total}`+(s.state==='running'?`, ~${Math.round(s.eta_s/60)} min left`:'')+(s.note?' · '+s.note:'')}
+  $('darks').textContent=Object.keys(st.darks||{}).length?'Master darks: '+Object.keys(st.darks).join(', '):'No darks yet.';
+  if(st.latest&&st.latest!==lastLatest){lastLatest=st.latest;$('latest').src='/img/'+st.latest+'?'+Date.now()}
+  histo($('hc'),st.hist);$('advice').textContent=st.advice||'';
+  const sname=showLabels&&st.labels?st.labels:st.stack;$('lblbtn').className=showLabels?'on':'';
+  if(sname&&(sname+st.stack_n)!==lastStack){lastStack=sname+st.stack_n;$('stack').src='/img/'+sname+'?'+Date.now()}
+  $('stn').textContent=st.stack_n?`${st.stack_n} frames`+(st.stack_rejected?`, ${st.stack_rejected} skipped`:''):'';
+  $('solve').textContent=st.solve?(st.solve.ok?`${st.solve.matches} stars identified: ${st.solve.names.join(', ')} · centre RA ${st.solve.ra_h}h, Dec ${st.solve.dec}°`:'Star labels: not enough stars matched yet.'):'';
+  const m=st.meteors||[];$('mcount').textContent=m.length?m.length:'';
+  if(m.length)$('gal').innerHTML=m.slice().reverse().map(x=>`<div><img src="/meteor/${x.file}" onclick="big(this.src)"><div class="dim">${x.t} · ${x.streaks[0].length_px}px</div></div>`).join('');
+  if(st.meteor_alert>lastAlert){beep();$('alert').style.display='block'}lastAlert=st.meteor_alert;
+  if(st.log!==lastLog){lastLog=st.log;const p=$('log');const end=p.scrollTop+p.clientHeight>=p.scrollHeight-20;p.textContent=st.log;if(end)p.scrollTop=1e9}
+}
+async function refresh(){try{st=await (await fetch('/api/state')).json();draw()}catch(e){}}
+setInterval(refresh,1000);refresh();
+(function tick(){const i=new Image();i.onload=()=>{$('v').src=i.src;setTimeout(tick,250)};
+  i.onerror=()=>{$('v').removeAttribute('src');setTimeout(tick,1000)};i.src='/frame.jpg?'+Date.now()})();
+loadPreset.call(null);row(1600,8,100);
+</script>
+</body>
+</html>
